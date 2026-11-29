@@ -25,6 +25,18 @@ lem lifetime_roundtrip<'b>(r: &'b u8)
     open borrowed(r)();
 }
 
+// The arguments are all checked before any is evaluated, so the order of the
+// arguments does not affect inference: T is u16, not the type of head(nil).
+pred_ctor selected<T>(x: T, p: *T)() = true;
+
+lem order_independent(p: *u16)
+    req true;
+    ens true;
+{
+    close selected(head(nil), p)();
+    open selected(head(nil), p)();
+}
+
 lem not_inferable()
     req true;
     ens true;
