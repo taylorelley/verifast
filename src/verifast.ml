@@ -1441,18 +1441,21 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               match zip pats0 ps1 with
                 None -> static_error l "Incorrect number of predicate constructor arguments." None
               | Some bs ->
-                bs |> List.map begin function
-                  (LitPat e, (x, t)) ->
-                  if infer_targs then begin
-                    let (_, actual) = check_expr (pn,ilist) tparams tenv e in
-                    infer_predctor_lifetime_targs tpenv t actual
-                  end;
-                  let t' = instantiate_type tpenv t in
-                  let w = check_expr_t (pn,ilist) tparams tenv e t' in
-                  let v = ev w in
-                  (x, prover_convert_term v t' t)
-                | _ -> static_error l "Predicate constructor arguments must be expressions." None
-                end
+                (* Check every argument before evaluating any, so that an inferred type
+                   argument is resolved by all arguments, whatever their order. *)
+                let checked =
+                  bs |> List.map begin function
+                    (LitPat e, (x, t)) ->
+                    if infer_targs then begin
+                      let (_, actual) = check_expr (pn,ilist) tparams tenv e in
+                      infer_predctor_lifetime_targs tpenv t actual
+                    end;
+                    let t' = instantiate_type tpenv t in
+                    (x, t, t', check_expr_t (pn,ilist) tparams tenv e t')
+                  | _ -> static_error l "Predicate constructor arguments must be expressions." None
+                  end
+                in
+                checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
             in
             let tpenv =
               if not infer_targs then tpenv else
@@ -1808,18 +1811,21 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 match zip pats0 ps1 with
                   None -> static_error l "Incorrect number of predicate constructor arguments." None
                 | Some bs ->
-                  bs |> List.map begin function
-                    (LitPat e, (x, t)) ->
-                    if infer_targs then begin
-                      let (_, actual) = check_expr (pn,ilist) tparams tenv e in
-                      infer_predctor_lifetime_targs tpenv t actual
-                    end;
-                    let t' = instantiate_type tpenv t in
-                    let w = check_expr_t (pn,ilist) tparams tenv e t' in
-                    let v = ev w in
-                    (x, prover_convert_term v t' t)
-                  | _ -> static_error l "Predicate constructor arguments must be expressions." None
-                  end
+                  (* Check every argument before evaluating any, so that an inferred type
+                     argument is resolved by all arguments, whatever their order. *)
+                  let checked =
+                    bs |> List.map begin function
+                      (LitPat e, (x, t)) ->
+                      if infer_targs then begin
+                        let (_, actual) = check_expr (pn,ilist) tparams tenv e in
+                        infer_predctor_lifetime_targs tpenv t actual
+                      end;
+                      let t' = instantiate_type tpenv t in
+                      (x, t, t', check_expr_t (pn,ilist) tparams tenv e t')
+                    | _ -> static_error l "Predicate constructor arguments must be expressions." None
+                    end
+                  in
+                  checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
               in
               let tpenv =
                 if not infer_targs then tpenv else
