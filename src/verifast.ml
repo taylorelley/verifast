@@ -172,6 +172,36 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           assume_not_null lval_ref_params
         | _ -> cont ()
 
+  (* Binds the still unresolved lifetime type arguments of a predicate constructor
+     by matching a declared parameter type against the type of the argument, for
+     example 'a in r: &'a u8 against an argument of type &'b u8. Only lifetime
+     parameters of the constructor are bound, and only to a named or 'static
+     lifetime. *)
+  let rec infer_predctor_lifetime_targs tpenv declared actual =
+    let is_lifetime = function
+        StaticLifetime -> true
+      | GhostTypeParam x | BoundedGhostTypeParam (x, _) -> x <> "" && x.[0] = '\''
+      | _ -> false
+    in
+    match declared, unfold_inferred_type actual with
+      RustRefType (GhostTypeParam x, _, d), RustRefType (lft, _, a) ->
+      begin match List.assoc_opt x tpenv with
+        Some tp ->
+        begin match unfold_inferred_type tp, unfold_inferred_type lft with
+          InferredType _, lft when is_lifetime lft -> ignore (unify_relaxed tp lft)
+        | _ -> ()
+        end
+      | None -> ()
+      end;
+      infer_predctor_lifetime_targs tpenv d a
+    | (PtrType d | RustRefType (_, _, d)), (PtrType a | RustRefType (_, _, a)) ->
+      infer_predctor_lifetime_targs tpenv d a
+    | InductiveType (i1, ds), InductiveType (i2, as_) when i1 = i2 && List.length ds = List.length as_ ->
+      List.iter2 (infer_predctor_lifetime_targs tpenv) ds as_
+    | StructType (s1, ds), StructType (s2, as_) when s1 = s2 && List.length ds = List.length as_ ->
+      List.iter2 (infer_predctor_lifetime_targs tpenv) ds as_
+    | _ -> ()
+  
   let rec verify_stmt (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env s tcont return_cont econt =
     let l = stmt_loc s in
     if not (is_transparent_stmt s) then begin !stats#stmtExec l; reportStmtExec l end;
@@ -1413,6 +1443,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
               | Some bs ->
                 bs |> List.map begin function
                   (LitPat e, (x, t)) ->
+                  if infer_targs then begin
+                    let (_, actual) = check_expr (pn,ilist) tparams tenv e in
+                    infer_predctor_lifetime_targs tpenv t actual
+                  end;
                   let t' = instantiate_type tpenv t in
                   let w = check_expr_t (pn,ilist) tparams tenv e t' in
                   let v = ev w in
@@ -1776,6 +1810,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 | Some bs ->
                   bs |> List.map begin function
                     (LitPat e, (x, t)) ->
+                    if infer_targs then begin
+                      let (_, actual) = check_expr (pn,ilist) tparams tenv e in
+                      infer_predctor_lifetime_targs tpenv t actual
+                    end;
                     let t' = instantiate_type tpenv t in
                     let w = check_expr_t (pn,ilist) tparams tenv e t' in
                     let v = ev w in
