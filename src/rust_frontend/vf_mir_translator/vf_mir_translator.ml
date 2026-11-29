@@ -8200,14 +8200,15 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             if BodyRd.is_inherent_impl_fn_get body_cpn then begin
               let* loc = translate_span_data (BodyRd.fn_sig_span_get body_cpn) in
               (* A self type that ghost code cannot name, for example one with
-                 lifetime arguments, gets no alias. Ghost code that uses Self
-                 there is then reported as using an unknown type. *)
+                 lifetime arguments, or that cannot be translated, gets no
+                 alias. Ghost code that uses Self there is then reported as
+                 using an unknown type. *)
               let self_ty =
                 try
                   match translate_ty (BodyRd.inherent_impl_self_ty_get body_cpn) loc with
                   | Ok self_ty -> Some self_ty
                   | Error _ -> None
-                with Ast.StaticError _ -> None
+                with Ast.StaticError _ | Failure _ -> None
               in
               match self_ty with
               | None -> self_type_alias := None; Ok ()
@@ -8216,7 +8217,9 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                 BodyRd.impl_block_generics_get_list body_cpn
                 |> List.map translate_generic_param_def |> List.map fst
               in
-              let alias = Printf.sprintf "Self__%d" i in
+              (* Rust identifiers cannot contain $, so the alias cannot clash with a
+                 source type name. *)
+              let alias = Printf.sprintf "Self$%d" i in
               let module_path = BodyRd.module_def_path_get body_cpn in
               let full_name = if module_path = "" then alias else module_path ^ "::" ^ alias in
               self_alias_decls := Ast.TypedefDecl (loc, self_ty.vf_ty, full_name, impl_params) :: !self_alias_decls;
