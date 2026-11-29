@@ -14,6 +14,17 @@ lem roundtrip(p: *u16)
     open holds(p)();
 }
 
+// A lifetime parameter is inferred from a reference argument.
+pred_ctor borrowed<'a>(r: &'a u8)() = true;
+
+lem lifetime_roundtrip<'b>(r: &'b u8)
+    req true;
+    ens true;
+{
+    close borrowed(r)();
+    open borrowed(r)();
+}
+
 lem not_inferable()
     req true;
     ens true;
