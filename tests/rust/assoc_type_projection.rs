@@ -30,6 +30,12 @@ pub struct Peeked<I: Iterator> {
     iter: I,
 }
 
+// The same projection as the last field, which the sizedness check inspects.
+pub struct Yielded<I: Iterator> {
+    iter: I,
+    item: I::Item,
+}
+
 pub fn smoke()
 //@ req true;
 //@ ens true;
