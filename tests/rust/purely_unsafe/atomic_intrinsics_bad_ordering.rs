@@ -4,8 +4,8 @@
 use std::intrinsics::{self, AtomicOrdering as AO};
 
 unsafe fn release_load(p: *mut u8) -> u8
-//@ req [?f]std::intrinsics::atomic_points_to(p, ?perm, ?inv_);
-//@ ens [f]std::intrinsics::atomic_points_to(p, perm, inv_);
+//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_);
+//@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_);
 {
     unsafe { intrinsics::atomic_load::<u8, { AO::Release }, false>(p) }
 }
