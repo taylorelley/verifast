@@ -201,7 +201,7 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
     | StructType (s1, ds), StructType (s2, as_) when s1 = s2 && List.length ds = List.length as_ ->
       List.iter2 (infer_predctor_lifetime_targs tpenv) ds as_
     | _ -> ()
-  
+
   let rec verify_stmt (pn,ilist) blocks_done lblenv tparams boxes pure leminfo funcmap predinstmap sizemap tenv ghostenv h env s tcont return_cont econt =
     let l = stmt_loc s in
     if not (is_transparent_stmt s) then begin !stats#stmtExec l; reportStmtExec l end;
