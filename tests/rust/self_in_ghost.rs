@@ -70,4 +70,32 @@ impl<'a> Borrowed<'a> {
     }
 }
 
+// A self type that the translator cannot translate, here because of a char
+// const argument, also gets no alias.
+pub struct Tag<const C: char> {
+    x: u8,
+}
+
+impl Tag<'x'> {
+    pub fn untranslatable_self()
+    //@ req true;
+    //@ ens true;
+    {
+    }
+}
+
+// The aliases cannot clash with type names in the source.
+pub struct Self__0 {
+    x: u64,
+}
+
+impl Wrap<i8> {
+    pub fn source_name() -> usize
+    //@ req true;
+    //@ ens result == std::mem::size_of::<Self__0>();
+    {
+        std::mem::size_of::<Self__0>()
+    }
+}
+
 fn main() {}
