@@ -1258,15 +1258,27 @@ use rustc_span::RemapPathScopeComponents;
             alignment: u64,
         ) -> bool {
             use rustc_middle::ty::TypeFoldable;
-            let mut pointers = 0u32;
             for inner in ty.walk() {
                 let Some(inner_ty) = inner.as_type() else { continue };
-                match inner_ty.kind() {
-                    ty::RawPtr(..) => pointers += 1,
-                    ty::FnPtr(..) | ty::FnDef(..) | ty::Closure(..) | ty::Dynamic(..) => return false,
-                    _ => {}
+                if matches!(inner_ty.kind(), ty::FnPtr(..) | ty::FnDef(..) | ty::Closure(..) | ty::Dynamic(..)) {
+                    return false;
                 }
             }
+            // walk() visits each distinct type once, but every occurrence of a pointer
+            // can be changed separately, so count occurrences with the same fold that
+            // changes them.
+            let mut pointers = 0u32;
+            let _ = ty.fold_with(&mut ty::BottomUpFolder {
+                tcx,
+                ty_op: |t: ty::Ty<'tcx>| {
+                    if let ty::RawPtr(..) = t.kind() {
+                        pointers += 1;
+                    }
+                    t
+                },
+                lt_op: |r| r,
+                ct_op: |c| c,
+            });
             if pointers > 4 {
                 return false;
             }

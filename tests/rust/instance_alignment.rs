@@ -147,4 +147,84 @@ pub fn mut_only<T>(_p: *mut MutCell<*mut T>)
     //@ assert std::mem::align_of::<MutCell<*mut T> >() == std::mem::size_of::<usize>();
 }
 
+// A pointer type that occurs twice in the arguments is checked at each
+// occurrence: changing only the second *const u8 changes the layout.
+pub trait Same {
+    type Unit;
+}
+
+impl Same for *const u8 {
+    type Unit = u8;
+}
+
+impl Same for *mut u8 {
+    type Unit = u8;
+}
+
+#[repr(C)]
+pub struct Second<A: Same, B: Slot> {
+    a: A::Unit,
+    b: B::Storage,
+}
+
+pub fn second_same(_p: *mut Second<*const u8, *const u8>)
+//@ req true;
+//@ ens true;
+{
+}
+
+pub fn second_mixed(_p: *mut Second<*const u8, *mut u8>)
+//@ req true;
+//@ ens true;
+{
+    //@ assert std::mem::align_of::<Second<*const u8, *mut u8> >() == 1; //~should_fail
+}
+
+// A fact computed under T: Sized must not apply to an unsized T. *mut Bytes is
+// itself sized, so Stored<*mut Bytes> exists and has its own layout.
+pub struct Bytes {
+    data: [u8],
+}
+
+pub trait Store {
+    type St;
+}
+
+impl<T> Store for *mut T {
+    type St = u8;
+}
+
+impl Store for *mut Bytes {
+    type St = u64;
+}
+
+#[repr(C)]
+pub struct Stored<T: Store> {
+    v: T::St,
+}
+
+pub fn stored<T>(_p: *mut Stored<*mut T>)
+//@ req true;
+//@ ens true;
+{
+    //@ assert std::mem::align_of::<Stored<*mut T> >() == 1;
+}
+
+// Ghost code is not checked by rustc, so a lemma cannot assume that its type
+// parameters are Sized, and cannot use the fact.
+/*@
+lem stored_lemma<T>()
+    req true;
+    ens std::mem::align_of::<Stored<*mut T> >() == 1; //~should_fail
+{
+}
+@*/
+
+pub fn stored_bytes(_p: *mut Stored<*mut Bytes>)
+//@ req true;
+//@ ens true;
+{
+    //@ assert std::mem::align_of::<Stored<*mut Bytes> >() == 1; //~should_fail
+}
+
 fn main() {}
