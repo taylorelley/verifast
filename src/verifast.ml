@@ -172,6 +172,12 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           assume_not_null lval_ref_params
         | _ -> cont ()
 
+  (* An integer literal fixes an inferred type argument to a default integer type.
+     Arguments of a predicate constructor are therefore checked after the others. *)
+  let is_int_literal_arg = function
+      (LitPat (IntLit _ | WIntLit _), _) -> true
+    | _ -> false
+
   (* Binds the still unresolved lifetime type arguments of a predicate constructor
      by matching a declared parameter type against the type of the argument, for
      example 'a in r: &'a u8 against an argument of type &'b u8. Only lifetime
@@ -1442,9 +1448,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 None -> static_error l "Incorrect number of predicate constructor arguments." None
               | Some bs ->
                 (* Check every argument before evaluating any, so that an inferred type
-                   argument is resolved by all arguments, whatever their order. *)
+                   argument is resolved by all arguments, whatever their order. Integer
+                   literals are checked last. *)
                 let checked =
-                  bs |> List.map begin function
+                  let check_arg = function
                     (LitPat e, (x, t)) ->
                     if infer_targs then begin
                       let (_, actual) = check_expr (pn,ilist) tparams tenv e in
@@ -1453,7 +1460,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                     let t' = instantiate_type tpenv t in
                     (x, t, t', check_expr_t (pn,ilist) tparams tenv e t')
                   | _ -> static_error l "Predicate constructor arguments must be expressions." None
-                  end
+                  in
+                  let indexed = List.mapi (fun i b -> (i, b)) bs in
+                  let (literals, others) = List.partition (fun (_, b) -> infer_targs && is_int_literal_arg b) indexed in
+                  (others @ literals) |> List.map (fun (i, b) -> (i, check_arg b))
+                  |> List.sort (fun (i, _) (j, _) -> compare i j) |> List.map snd
                 in
                 checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
             in
@@ -1812,9 +1823,10 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   None -> static_error l "Incorrect number of predicate constructor arguments." None
                 | Some bs ->
                   (* Check every argument before evaluating any, so that an inferred type
-                     argument is resolved by all arguments, whatever their order. *)
+                     argument is resolved by all arguments, whatever their order. Integer
+                     literals are checked last. *)
                   let checked =
-                    bs |> List.map begin function
+                    let check_arg = function
                       (LitPat e, (x, t)) ->
                       if infer_targs then begin
                         let (_, actual) = check_expr (pn,ilist) tparams tenv e in
@@ -1823,7 +1835,11 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                       let t' = instantiate_type tpenv t in
                       (x, t, t', check_expr_t (pn,ilist) tparams tenv e t')
                     | _ -> static_error l "Predicate constructor arguments must be expressions." None
-                    end
+                    in
+                    let indexed = List.mapi (fun i b -> (i, b)) bs in
+                    let (literals, others) = List.partition (fun (_, b) -> infer_targs && is_int_literal_arg b) indexed in
+                    (others @ literals) |> List.map (fun (i, b) -> (i, check_arg b))
+                    |> List.sort (fun (i, _) (j, _) -> compare i j) |> List.map snd
                   in
                   checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
               in
