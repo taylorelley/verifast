@@ -56,6 +56,22 @@ impl Wrap<u16> {
     }
 }
 
+// Identifiers that contain Self are not rewritten. The ghost lexer accepts $,
+// apostrophes and non-ASCII characters in identifiers.
+/*@
+fix Self$tag() -> i32 { 3 }
+fix éSelf() -> i32 { 4 }
+fix Self'() -> i32 { 5 }
+@*/
+
+impl Wrap<u16> {
+    pub fn identifiers()
+    //@ req true;
+    //@ ens Self$tag() == 3 &*& éSelf() == 4 &*& Self'() == 5;
+    {
+    }
+}
+
 // An impl whose self type ghost code cannot name still verifies when the
 // annotations do not use Self.
 pub enum Borrowed<'a> {
