@@ -491,8 +491,12 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   (* Replaces each occurrence of the identifier Self in [raw] with [alias].
      String literals, character literals and comments are copied unchanged. *)
   let replace_self_ident alias raw =
+    (* The characters that the ghost lexer accepts in an identifier (see ident in
+       lexer.ml). *)
     let is_ident_char c =
-      match c with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false
+      match c with
+      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' | '$' | '\128' .. '\255' -> true
+      | _ -> false
     in
     let n = String.length raw in
     let buf = Buffer.create n in
