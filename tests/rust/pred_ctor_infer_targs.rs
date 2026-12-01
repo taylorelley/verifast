@@ -46,6 +46,26 @@ lem literal_first(p: *u16)
     open selected(1, p)();
 }
 
+// The same for an expression built from literals.
+lem arithmetic_first(p: *u16)
+    req true;
+    ens true;
+{
+    close selected(1 + 0, p)();
+    open selected(1 + 0, p)();
+}
+
+// Both arguments have type T: the literal still does not fix T before x does.
+pred_ctor both<T>(a: T, b: T)() = true;
+
+lem literal_and_value(x: u16)
+    req true;
+    ens true;
+{
+    close both(1 + 0, x)();
+    open both(1 + 0, x)();
+}
+
 lem not_inferable()
     req true;
     ens true;

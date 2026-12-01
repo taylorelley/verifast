@@ -172,11 +172,21 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
           assume_not_null lval_ref_params
         | _ -> cont ()
 
-  (* An integer literal fixes an inferred type argument to a default integer type.
-     Arguments of a predicate constructor are therefore checked after the others. *)
-  let is_int_literal_arg = function
-      (LitPat (IntLit _ | WIntLit _), _) -> true
+  (* The order in which the arguments of a predicate constructor are checked when
+     its type arguments are inferred. An argument whose declared type is a bare
+     type parameter takes the type of the expression, and an integer expression
+     without a type, such as 1 + 0, fixes it to a default integer type. Such
+     arguments are therefore checked after those whose declared type constrains
+     the parameter, such as p: *T, and integer expressions last. *)
+  let rec is_int_literal_expr = function
+      IntLit _ | WIntLit _ -> true
+    | Operation (_, _, es) -> es <> [] && List.for_all is_int_literal_expr es
     | _ -> false
+  let predctor_arg_check_rank tpenv = function
+      (LitPat e, (_, (GhostTypeParam x | RealTypeParam x))) when List.mem_assoc x tpenv ->
+      if is_int_literal_expr e then 2 else 1
+    | (LitPat e, _) when is_int_literal_expr e -> 2
+    | _ -> 0
 
   (* Binds the still unresolved lifetime type arguments of a predicate constructor
      by matching a declared parameter type against the type of the argument, for
@@ -1448,8 +1458,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                 None -> static_error l "Incorrect number of predicate constructor arguments." None
               | Some bs ->
                 (* Check every argument before evaluating any, so that an inferred type
-                   argument is resolved by all arguments, whatever their order. Integer
-                   literals are checked last. *)
+                   argument is resolved by all arguments; see predctor_arg_check_rank for the
+                   order. *)
                 let checked =
                   let check_arg = function
                     (LitPat e, (x, t)) ->
@@ -1462,8 +1472,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   | _ -> static_error l "Predicate constructor arguments must be expressions." None
                   in
                   let indexed = List.mapi (fun i b -> (i, b)) bs in
-                  let (literals, others) = List.partition (fun (_, b) -> infer_targs && is_int_literal_arg b) indexed in
-                  (others @ literals) |> List.map (fun (i, b) -> (i, check_arg b))
+                  let ranked = if infer_targs then List.stable_sort (fun (_, b1) (_, b2) -> compare (predctor_arg_check_rank tpenv b1) (predctor_arg_check_rank tpenv b2)) indexed else indexed in
+                  ranked |> List.map (fun (i, b) -> (i, check_arg b))
                   |> List.sort (fun (i, _) (j, _) -> compare i j) |> List.map snd
                 in
                 checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
@@ -1823,8 +1833,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                   None -> static_error l "Incorrect number of predicate constructor arguments." None
                 | Some bs ->
                   (* Check every argument before evaluating any, so that an inferred type
-                     argument is resolved by all arguments, whatever their order. Integer
-                     literals are checked last. *)
+                     argument is resolved by all arguments; see predctor_arg_check_rank for the
+                     order. *)
                   let checked =
                     let check_arg = function
                       (LitPat e, (x, t)) ->
@@ -1837,8 +1847,8 @@ module VerifyProgram(VerifyProgramArgs: VERIFY_PROGRAM_ARGS) = struct
                     | _ -> static_error l "Predicate constructor arguments must be expressions." None
                     in
                     let indexed = List.mapi (fun i b -> (i, b)) bs in
-                    let (literals, others) = List.partition (fun (_, b) -> infer_targs && is_int_literal_arg b) indexed in
-                    (others @ literals) |> List.map (fun (i, b) -> (i, check_arg b))
+                    let ranked = if infer_targs then List.stable_sort (fun (_, b1) (_, b2) -> compare (predctor_arg_check_rank tpenv b1) (predctor_arg_check_rank tpenv b2)) indexed else indexed in
+                    ranked |> List.map (fun (i, b) -> (i, check_arg b))
                     |> List.sort (fun (i, _) (j, _) -> compare i j) |> List.map snd
                   in
                   checked |> List.map (fun (x, t, t', w) -> (x, prover_convert_term (ev w) t' t))
