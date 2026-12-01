@@ -1230,8 +1230,10 @@ use rustc_span::RemapPathScopeComponents;
             instances
         }
 
-        /// The typing environment of a function with only its `Sized` and `MetaSized`
-        /// bounds.
+        /// The typing environment of a function with only the `Sized` and `MetaSized`
+        /// bounds on its type parameters. VeriFast's fact requires only that the type
+        /// parameters are sized, so a bound such as `T::Tail: Sized`, which a sized `T`
+        /// need not satisfy, must not be used.
         fn sized_bounds_env(tcx: TyCtxt<'tcx>, fn_did: rustc_span::def_id::DefId) -> ty::TypingEnv<'tcx> {
             let sized_traits = [
                 tcx.lang_items().sized_trait(),
@@ -1242,7 +1244,10 @@ use rustc_span::RemapPathScopeComponents;
                 .param_env(fn_did)
                 .caller_bounds()
                 .filter(|clause| match clause.kind().skip_binder() {
-                    ty::ClauseKind::Trait(pred) => sized_traits.contains(&Some(pred.def_id())),
+                    ty::ClauseKind::Trait(pred) => {
+                        sized_traits.contains(&Some(pred.def_id()))
+                            && matches!(pred.self_ty().kind(), ty::Param(_))
+                    }
                     _ => false,
                 })
                 .collect();
