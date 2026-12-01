@@ -56,4 +56,95 @@ pub fn widened<T: Primitive<Storage = u64>>(_p: *mut Cell<T>)
     //@ assert std::mem::align_of::<Cell<T> >() == 8; //~should_fail
 }
 
+// VeriFast gives *const X and *mut X the same type, but a trait can select a
+// different layout for each. Neither instance may get a fact.
+pub trait Slot {
+    type Storage;
+}
+
+impl Slot for *const u8 {
+    type Storage = u8;
+}
+
+impl Slot for *mut u8 {
+    type Storage = u64;
+}
+
+#[repr(C)]
+pub struct Holder<T: Slot> {
+    v: T::Storage,
+}
+
+pub fn holder_const(_p: *mut Holder<*const u8>)
+//@ req true;
+//@ ens true;
+{
+    //@ assert std::mem::align_of::<Holder<*const u8> >() == 8; //~should_fail
+}
+
+pub fn holder_mut(_p: *mut Holder<*mut u8>)
+//@ req true;
+//@ ens true;
+{
+    //@ assert std::mem::align_of::<Holder<*mut u8> >() == 1; //~should_fail
+}
+
+// A trait bound of the function can select the impl that fixes the layout.
+// The fact must not be generalized to type arguments outside the bound.
+pub trait Marker {}
+
+pub struct Unmarked;
+
+pub trait Pick {
+    type Storage;
+}
+
+impl<T: Marker> Pick for *mut T {
+    type Storage = u64;
+}
+
+impl Pick for *mut Unmarked {
+    type Storage = u8;
+}
+
+#[repr(C)]
+pub struct Picked<T: Pick> {
+    v: T::Storage,
+}
+
+pub fn marked<T: Marker>(_p: *mut Picked<*mut T>)
+//@ req true;
+//@ ens true;
+{
+}
+
+pub fn unmarked(_p: *mut Picked<*mut Unmarked>)
+//@ req true;
+//@ ens true;
+{
+    //@ assert std::mem::align_of::<Picked<*mut Unmarked> >() == 8; //~should_fail
+}
+
+// A trait implemented only for *mut pointers, as AtomicPrimitive is: the
+// *const instance does not exist, so the fact for the *mut instance is kept.
+pub trait MutOnly {
+    type Storage;
+}
+
+impl<T> MutOnly for *mut T {
+    type Storage = usize;
+}
+
+#[repr(C)]
+pub struct MutCell<T: MutOnly> {
+    v: T::Storage,
+}
+
+pub fn mut_only<T>(_p: *mut MutCell<*mut T>)
+//@ req true;
+//@ ens true;
+{
+    //@ assert std::mem::align_of::<MutCell<*mut T> >() == std::mem::size_of::<usize>();
+}
+
 fn main() {}

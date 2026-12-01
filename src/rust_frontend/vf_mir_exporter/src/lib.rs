@@ -34,10 +34,12 @@ extern crate rustc_borrowck;
 extern crate rustc_driver;
 extern crate rustc_hir;
 extern crate rustc_index;
+extern crate rustc_infer;
 extern crate rustc_interface;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
+extern crate rustc_trait_selection;
 
 mod hir_utils;
 mod preprocessor;
@@ -1165,10 +1167,23 @@ use rustc_span::RemapPathScopeComponents;
         }
 
         /// Collects the instances of a local struct that occur in the signatures of local
-        /// functions, with the ABI alignment rustc computes for each in the function's
-        /// typing environment. An instance is skipped if its layout depends on the
-        /// function's generic parameters, if it has lifetime or const arguments, or if
-        /// its arguments mention projections, which may have no VeriFast typeid.
+        /// functions, with the ABI alignment rustc computes for each. An instance is
+        /// skipped if its layout depends on the function's generic parameters, if it has
+        /// lifetime or const arguments, or if its arguments mention projections, which may
+        /// have no VeriFast typeid.
+        ///
+        /// VeriFast asserts a fact for an instance that mentions type parameters for every
+        /// type argument, so rustc computes the layout in an environment that keeps only the
+        /// `Sized` bounds of the function. A bound such as `T: Trait` or
+        /// `T: Trait<Assoc = u8>` can select the impl that fixes the layout of a field of
+        /// type `<T as Trait>::Assoc`, and must not be assumed.
+        ///
+        /// VeriFast also gives some distinct Rust types the same type: `*const X` and
+        /// `*mut X`, and function pointers that differ only in their parameters. A trait can
+        /// still give such types different layouts, so an instance whose arguments contain
+        /// a function pointer, a function item or a closure is skipped. For raw pointers,
+        /// each variant with the mutability of some pointers changed must have the same
+        /// alignment, or must not exist because the struct's bounds cannot hold for it.
         fn instance_alignments(
             tcx: TyCtxt<'tcx>,
             adt_did: rustc_span::def_id::DefId,
@@ -1181,13 +1196,7 @@ use rustc_span::RemapPathScopeComponents;
                     continue;
                 }
                 let sig = tcx.fn_sig(fn_did).instantiate_identity().skip_normalization().skip_binder();
-                let env = ty::TypingEnv::post_analysis(tcx, fn_did);
-                // A projection bound such as T: Trait<Assoc = u8> can fix the layout of a
-                // field of type T::Assoc. A fact quantified over T would drop that bound, so
-                // such a function contributes only instances that mention no type parameters.
-                let has_projection_bounds = env.param_env.caller_bounds().any(|clause| {
-                    matches!(clause.kind().skip_binder(), ty::ClauseKind::Projection(_))
-                });
+                let env = Self::sized_bounds_env(tcx, fn_did);
                 for sig_ty in sig.inputs_and_output.iter() {
                     for arg in sig_ty.walk() {
                         let Some(ty) = arg.as_type() else { continue };
@@ -1200,6 +1209,9 @@ use rustc_span::RemapPathScopeComponents;
                             continue;
                         }
                         let Ok(layout) = tcx.layout_of(env.as_query_input(ty)) else { continue };
+                        if !Self::pointer_variants_agree(tcx, env, ty, layout.align.abi.bytes()) {
+                            continue;
+                        }
                         let mut type_params: Vec<String> = Vec::new();
                         for inner in ty.walk() {
                             if let Some(inner_ty) = inner.as_type() {
@@ -1211,14 +1223,120 @@ use rustc_span::RemapPathScopeComponents;
                                 }
                             }
                         }
-                        if has_projection_bounds && !type_params.is_empty() {
-                            continue;
-                        }
                         instances.push((args, type_params, layout.align.abi.bytes()));
                     }
                 }
             }
             instances
+        }
+
+        /// The typing environment of a function with only its `Sized` and `MetaSized`
+        /// bounds.
+        fn sized_bounds_env(tcx: TyCtxt<'tcx>, fn_did: rustc_span::def_id::DefId) -> ty::TypingEnv<'tcx> {
+            let sized_traits = [
+                tcx.lang_items().sized_trait(),
+                tcx.lang_items().meta_sized_trait(),
+                tcx.lang_items().pointee_sized_trait(),
+            ];
+            let clauses: Vec<ty::Clause<'tcx>> = tcx
+                .param_env(fn_did)
+                .caller_bounds()
+                .filter(|clause| match clause.kind().skip_binder() {
+                    ty::ClauseKind::Trait(pred) => sized_traits.contains(&Some(pred.def_id())),
+                    _ => false,
+                })
+                .collect();
+            ty::TypingEnv::new(ty::ParamEnv::new(tcx, clauses), ty::TypingMode::PostAnalysis)
+        }
+
+        /// Whether every type that VeriFast cannot tell apart from the instance `ty` has
+        /// alignment `alignment` or does not exist. See `instance_alignments`.
+        fn pointer_variants_agree(
+            tcx: TyCtxt<'tcx>,
+            env: ty::TypingEnv<'tcx>,
+            ty: ty::Ty<'tcx>,
+            alignment: u64,
+        ) -> bool {
+            use rustc_middle::ty::TypeFoldable;
+            let mut pointers = 0u32;
+            for inner in ty.walk() {
+                let Some(inner_ty) = inner.as_type() else { continue };
+                match inner_ty.kind() {
+                    ty::RawPtr(..) => pointers += 1,
+                    ty::FnPtr(..) | ty::FnDef(..) | ty::Closure(..) | ty::Dynamic(..) => return false,
+                    _ => {}
+                }
+            }
+            if pointers > 4 {
+                return false;
+            }
+            for mask in 1u32..(1 << pointers) {
+                let mut index = 0u32;
+                let variant = ty.fold_with(&mut ty::BottomUpFolder {
+                    tcx,
+                    ty_op: |t: ty::Ty<'tcx>| match *t.kind() {
+                        ty::RawPtr(pointee, mutbl) => {
+                            let flip = (mask >> index) & 1 == 1;
+                            index += 1;
+                            if flip {
+                                let other = match mutbl {
+                                    ty::Mutability::Mut => ty::Mutability::Not,
+                                    ty::Mutability::Not => ty::Mutability::Mut,
+                                };
+                                ty::Ty::new_ptr(tcx, pointee, other)
+                            } else {
+                                t
+                            }
+                        }
+                        _ => t,
+                    },
+                    lt_op: |r| r,
+                    ct_op: |c| c,
+                });
+                match tcx.layout_of(env.as_query_input(variant)) {
+                    Ok(layout) => {
+                        if layout.align.abi.bytes() != alignment {
+                            return false;
+                        }
+                    }
+                    Err(_) => {
+                        if Self::may_be_well_formed(tcx, variant) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        }
+
+        /// Whether the bounds of the struct `ty` may hold for some choice of the type
+        /// parameters that `ty` mentions.
+        fn may_be_well_formed(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> bool {
+            use rustc_infer::infer::TyCtxtInferExt;
+            use rustc_middle::ty::TypeFoldable;
+            use rustc_trait_selection::traits::query::evaluate_obligation::InferCtxtExt;
+            let ty::Adt(def, _) = ty.kind() else { return true };
+            let infcx = tcx.infer_ctxt().build(ty::TypingMode::PostAnalysis);
+            let open_ty = ty.fold_with(&mut ty::BottomUpFolder {
+                tcx,
+                ty_op: |t: ty::Ty<'tcx>| match t.kind() {
+                    ty::Param(_) => infcx.next_ty_var(rustc_span::DUMMY_SP),
+                    _ => t,
+                },
+                lt_op: |r| r,
+                ct_op: |c| c,
+            });
+            let ty::Adt(_, open_args) = open_ty.kind() else { return true };
+            let clauses = tcx.clauses_of(def.did()).instantiate(tcx, open_args);
+            clauses.clauses.into_iter().all(|clause| {
+                let obligation = rustc_infer::traits::Obligation::new(
+                    tcx,
+                    rustc_infer::traits::ObligationCause::dummy(),
+                    ty::ParamEnv::empty(),
+                    clause.skip_normalization(),
+                );
+                infcx.predicate_may_hold(&obligation)
+            })
         }
 
         fn encode_adt_kind(adt_kind: ty::AdtKind, mut adt_kind_cpn: adt_kind_cpn::Builder<'_>) {
