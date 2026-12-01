@@ -101,7 +101,10 @@ elif [ $(uname -s) = "Darwin" ]; then
   if ! rustup show home; then
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s - -y
   fi
-  $HOME/.cargo/bin/cargo install --locked --git https://github.com/btj/capnpc-ocaml-decoder
+  # Use the cargo on the PATH: on the macos-15 runner image, rustup is installed
+  # but cargo is not in ~/.cargo/bin.
+  CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
+  "$CARGO" install --locked --git https://github.com/btj/capnpc-ocaml-decoder
 
   cd /usr/local
   if [ "$(uname -p)" = arm ]; then
