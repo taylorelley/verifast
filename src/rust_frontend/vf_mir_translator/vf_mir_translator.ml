@@ -8377,12 +8377,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
       in
       (* The core::sync::atomic docs guarantee that Relaxed loads of at most
          eight bytes work on read-only memory when target_arch is x86_64 or
-         aarch64. The triple is LLVM's, which spells these architectures
-         x86_64, x86_64h, aarch64, aarch64_be, arm64 (Apple), arm64e or
-         arm64_32. *)
+         aarch64. This is rustc's target_arch, not the LLVM triple: Apple's
+         aarch64 triples begin with arm64, and so does Windows ARM64EC, whose
+         target_arch is arm64ec. *)
       let small_relaxed_loads =
-        let triple = VfMirRd.VfMir.target_triple_get vf_mir_cpn in
-        List.exists (fun arch -> String.starts_with ~prefix:arch triple) ["x86_64"; "aarch64"; "arm64"]
+        List.mem (VfMirRd.VfMir.target_arch_get vf_mir_cpn) ["x86_64"; "aarch64"]
       in
       let body_tr_defs_ctx =
         { adt_defs; directives = vf_mir_translator_directives; small_relaxed_loads; fn_specializer }

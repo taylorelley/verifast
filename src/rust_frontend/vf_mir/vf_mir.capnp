@@ -953,6 +953,8 @@ struct VfMir {
     # do this is capnp `orphans` which are not supported for Rust plugin at the time.
     adtDefs @0: IndList(AdtDef);
     tyAliases @9: List(TyAlias);
+    # rustc's target_arch, such as x86_64, aarch64 or arm64ec.
+    targetArch @10: Text;
     traits @5: IndList(Trait);
     traitImpls @3: List(TraitImpl);
     bodies @1: List(Body);
