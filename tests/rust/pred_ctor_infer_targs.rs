@@ -37,6 +37,15 @@ lem order_independent(p: *u16)
     open selected(head(nil), p)();
 }
 
+// An integer literal does not fix T before the pointer argument does.
+lem literal_first(p: *u16)
+    req true;
+    ens true;
+{
+    close selected(1, p)();
+    open selected(1, p)();
+}
+
 lem not_inferable()
     req true;
     ens true;
