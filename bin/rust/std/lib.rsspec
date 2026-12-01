@@ -466,13 +466,15 @@ mod intrinsics {
 
     // Both forms may write, so both require full byte permission. The
     // safety model permits either outcome and constrains the observed value.
+    // The expected value need not satisfy the invariant: if the comparison
+    // succeeds, it equals the current value, which does.
     unsafe fn atomic_cxchg_safety<T>(dst: *mut T, old: T, new: T) -> (T, bool);
-    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(old) == true &*& valid(new) == true;
+    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(new) == true;
     //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result.0) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_cxchgweak_safety<T>(dst: *mut T, old: T, new: T) -> (T, bool);
-    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(old) == true &*& valid(new) == true;
+    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& valid(new) == true;
     //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result.0) == true;
     //@ on_unwind_ens false;
 

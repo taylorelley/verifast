@@ -67,11 +67,22 @@ unsafe fn swap_ptr<T>(p: *mut *mut T, v: *mut T) -> *mut T
 
 // Both compare-exchange forms preserve the slot invariant and return a valid value.
 unsafe fn cas_u32(p: *mut u32, old: u32, new: u32) -> u32
-//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(old) == true &*& inv_(new) == true;
+//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?inv_) &*& inv_(new) == true;
 //@ ens [f]std::intrinsics::atomic_points_to(p, 1, inv_) &*& inv_(result) == true;
 {
     let (strong, _) = unsafe { intrinsics::atomic_cxchg::<u32, { AO::AcqRel }, { AO::Acquire }>(p, old, new) };
     let (weak, _) = unsafe { intrinsics::atomic_cxchgweak::<u32, { AO::Release }, { AO::Relaxed }>(p, old, new) };
+    if strong == weak { strong } else { weak }
+}
+
+// The expected value need not satisfy the invariant: comparing a 0-or-1 byte
+// with 2 fails and leaves the slot unchanged.
+unsafe fn cas_bool_byte_fails(p: *mut u8) -> u8
+//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte);
+//@ ens [f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& result == 0 || result == 1;
+{
+    let (strong, _) = unsafe { intrinsics::atomic_cxchg::<u8, { AO::SeqCst }, { AO::SeqCst }>(p, 2, 1) };
+    let (weak, _) = unsafe { intrinsics::atomic_cxchgweak::<u8, { AO::SeqCst }, { AO::Relaxed }>(p, 2, 1) };
     if strong == weak { strong } else { weak }
 }
 
