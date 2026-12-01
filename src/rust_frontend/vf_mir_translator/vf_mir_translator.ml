@@ -484,6 +484,11 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
     let annot : Mir.annot = { span; raw } in
     Ok annot
 
+  (* The largest Relaxed atomic load, in bytes, that the core::sync::atomic
+     docs guarantee to work on read-only memory for the target, if any, and the
+     target's pointer size in bytes. *)
+  type read_only_loads = { size_limit : int option; pointer_size : int }
+
   (* In a function of an inherent impl block, the name that stands for Self in
      ghost code, applied to the impl's generic parameters. *)
   let self_type_alias : string option ref = ref None
@@ -1517,7 +1522,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
 
   (* Dispatch concrete atomic operations to the matching primitive contract.
      The pinned compiler exports AtomicOrdering as the enum variant index. *)
-  and specialize_atomic_access small_relaxed_loads (fn_ty : D.ty_kind_fn_def_ty) loc =
+  and specialize_atomic_access (read_only_loads : read_only_loads) (fn_ty : D.ty_kind_fn_def_ty) loc =
     match fn_ty.id.name with
     | ("core::intrinsics::atomic_store" | "std::intrinsics::atomic_store" |
        "core::intrinsics::atomic_load" | "std::intrinsics::atomic_load" |
@@ -1585,18 +1590,29 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
               | "4" -> "seqcst"
               | _ -> reject "unsupported ordering for an ordinary access"
             in
-            (* Only a non-volatile Relaxed load of at most eight bytes on a
-               target where such loads work on read-only memory may use a
-               read fraction (see the core::sync::atomic module docs). *)
+            (* Only a non-volatile Relaxed load whose operand fits the target's
+               size limit may use a read fraction (see the core::sync::atomic
+               module docs and read_only_loads). *)
+            let operand_size =
+              match operand_type with
+              | Int I8 | UInt U8 -> Some 1
+              | Int I16 | UInt U16 -> Some 2
+              | Int I32 | UInt U32 -> Some 4
+              | Int I64 | UInt U64 -> Some 8
+              | Int I128 | UInt U128 -> Some 16
+              | Int ISize | UInt USize | RawPtr {is_thin = true; _} ->
+                Some read_only_loads.pointer_size
+              | _ -> None
+            in
+            let fits_read_only_limit =
+              match read_only_loads.size_limit, operand_size with
+              | Some limit, Some size -> size <= limit
+              | _ -> false
+            in
             let contract =
               if extremum then "safety"
               else if operation = "atomic_load" && suffix = "relaxed"
-                      && small_relaxed_loads && known_ordinary
-                      && (match operand_type with
-                          | Int (I8 | I16 | I32 | I64 | ISize)
-                          | UInt (U8 | U16 | U32 | U64 | USize)
-                          | RawPtr {is_thin = true; _} -> true
-                          | _ -> false)
+                      && known_ordinary && fits_read_only_limit
               then "relaxed_up_to_eight_bytes"
               else suffix
             in
@@ -2141,7 +2157,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
   type body_tr_defs_ctx = {
     adt_defs : Mir.adt_def_tr list;
     directives : Mir.annot list;
-    small_relaxed_loads : bool;
+    read_only_loads : read_only_loads;
     fn_specializer : string -> D.generic_arg list -> string * D.generic_arg list;
   }
 
@@ -2600,7 +2616,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
           translate_regular_fn_call [] fn_name
       | `TrTypedConstantFn fn_def_ty_cpn -> (
           let fn_name, substs_cpn =
-            match specialize_atomic_access Args.body_tr_defs_ctx.small_relaxed_loads fn_def_ty_cpn call_loc with
+            match specialize_atomic_access Args.body_tr_defs_ctx.read_only_loads fn_def_ty_cpn call_loc with
             | Some specialization -> specialization
             | None ->
                 let substs = fn_def_ty_cpn.substs in
@@ -8375,16 +8391,26 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             bodies_cpn
         else bodies_cpn
       in
-      (* The core::sync::atomic docs guarantee that Relaxed loads of at most
-         eight bytes work on read-only memory when target_arch is x86_64 or
-         aarch64. This is rustc's target_arch, not the LLVM triple: Apple's
+      (* The core::sync::atomic docs ("Atomic accesses to read-only memory")
+         guarantee that Relaxed loads up to a size limit work on read-only
+         memory, by rustc's target_arch. The LLVM triple would not do: Apple's
          aarch64 triples begin with arm64, and so does Windows ARM64EC, whose
-         target_arch is arm64ec. *)
-      let small_relaxed_loads =
-        List.mem (VfMirRd.VfMir.target_arch_get vf_mir_cpn) ["x86_64"; "aarch64"]
+         target_arch is arm64ec and which has no guarantee. *)
+      let read_only_loads =
+        let target_arch = VfMirRd.VfMir.target_arch_get vf_mir_cpn in
+        let size_limit =
+          if List.mem target_arch
+               ["x86"; "arm"; "loongarch32"; "mips"; "mips32r6"; "powerpc";
+                "riscv32"; "sparc"; "hexagon"] then Some 4
+          else if List.mem target_arch
+               ["x86_64"; "aarch64"; "loongarch64"; "mips64"; "mips64r6";
+                "powerpc64"; "riscv64"; "sparc64"; "s390x"] then Some 8
+          else None
+        in
+        { size_limit; pointer_size = VfMirRd.VfMir.pointer_width_get vf_mir_cpn / 8 }
       in
       let body_tr_defs_ctx =
-        { adt_defs; directives = vf_mir_translator_directives; small_relaxed_loads; fn_specializer }
+        { adt_defs; directives = vf_mir_translator_directives; read_only_loads; fn_specializer }
       in
       (* Ghost code in an inherent impl refers to the impl's self type as Self. Each
          such function gets a type alias for it, generic over the impl's parameters. *)

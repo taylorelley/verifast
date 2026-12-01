@@ -430,8 +430,13 @@ mod intrinsics {
     //@ ens [f]atomic_points_to(src as *T, 1, valid) &*& valid(result) == true;
     //@ on_unwind_ens false;
 
-    // A non-volatile Relaxed load of at most eight bytes on x86-64 or AArch64
-    // Linux. It works on read-only memory, so any byte fraction suffices.
+    // A non-volatile Relaxed load that works on read-only memory, so any byte
+    // fraction suffices. The translator uses it only for a concrete operand within
+    // the target's limit in the core::sync::atomic docs: 4 bytes for target_arch
+    // x86, arm, loongarch32, mips, mips32r6, powerpc, riscv32, sparc and hexagon;
+    // 8 bytes for x86_64, aarch64, loongarch64, mips64, mips64r6, powerpc64,
+    // riscv64, sparc64 and s390x; none on other targets, such as arm64ec. The
+    // name predates the 4-byte targets.
     unsafe fn atomic_load_relaxed_up_to_eight_bytes<T>(src: *const T) -> T;
     //@ req [?f]atomic_points_to(src as *T, ?permission, ?valid);
     //@ ens [f]atomic_points_to(src as *T, permission, valid) &*& valid(result) == true;
