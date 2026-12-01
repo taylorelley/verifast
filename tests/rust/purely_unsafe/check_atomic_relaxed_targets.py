@@ -42,7 +42,8 @@ def split_cases(text):
 
 
 def main():
-    verifast = sys.argv[1] if len(sys.argv) > 1 else shutil.which("verifast")
+    # The cases run in a temporary directory, so a path given here must be absolute.
+    verifast = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else shutil.which("verifast")
     if not verifast:
         sys.exit("verifast not found on PATH")
     head, cases, tail = split_cases(open(SOURCE).read())
