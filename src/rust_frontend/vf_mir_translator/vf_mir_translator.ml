@@ -6522,7 +6522,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
             let field_defs_no_zst = List.map translate_to_vf_field_def fds_no_zst in
             (* Alignments of instances such as Atomic<i16>, computed by rustc. *)
             (* An instance whose type arguments VeriFast cannot represent, such as
-               Box<str>, gets no fact. *)
+               Box<str> or Wrap<Tag<'x'>> with a char const argument, gets no fact. *)
             let instance_alignments =
               instance_alignments_get_list adt_def_cpn
               |> List.filter_map @@ fun instance_cpn ->
@@ -6534,7 +6534,7 @@ module Make (Args : VF_MIR_TRANSLATOR_ARGS) = struct
                    match translate_generic_arg (D.decode_generic_arg arg_cpn) def_loc with
                    | Ok (Mir.GenArgType ty_info) -> Some ty_info.vf_ty
                    | _ -> None
-                   | exception Ast.StaticError _ -> None
+                   | exception (Ast.StaticError _ | Failure _) -> None
                  in
                  let targs = List.map translate (generic_args_get_list instance_cpn) in
                  if List.mem None targs then None
