@@ -630,6 +630,13 @@ use rustc_span::RemapPathScopeComponents;
         Adt,
         Other,
     }
+    /// The instances of each generic local struct, with their type parameters and
+    /// alignment; see `instance_alignments`.
+    type InstanceAlignments<'tcx> = std::collections::HashMap<
+        rustc_span::def_id::DefId,
+        Vec<(ty::GenericArgsRef<'tcx>, Vec<String>, u64)>,
+    >;
+
     struct EncCtx<'tcx, 'a> {
         req_adts: Vec<ty::AdtDef<'tcx>>,
         tcx: TyCtxt<'tcx>,
@@ -1047,6 +1054,7 @@ use rustc_span::RemapPathScopeComponents;
             // Encode Required Definitions
             let mut adt_defs_cpn = vf_mir_cpn.init_adt_defs();
             let mut encoded_adt_defs = Vec::new();
+            let instance_alignments = Self::instance_alignments(self.tcx);
             while !req_adt_defs.is_empty() {
                 let it = req_adt_defs.into_iter();
                 req_adt_defs = Vec::new();
@@ -1066,7 +1074,7 @@ use rustc_span::RemapPathScopeComponents;
                             let adt_def_cpn = adt_defs_cons_cpn.reborrow().init_h();
                             let mut enc_ctx =
                                 EncCtx::new(self.tcx, EncKind::Adt, LinkedList::new(), Vec::new());
-                            Self::encode_adt_def(self.tcx, &mut enc_ctx, &adt_def, adt_def_cpn);
+                            Self::encode_adt_def(self.tcx, &mut enc_ctx, &instance_alignments, &adt_def, adt_def_cpn);
                             req_adt_defs.extend(enc_ctx.get_req_adts());
                             encoded_adt_defs.push(adt_def);
                             adt_defs_cpn = adt_defs_cons_cpn.init_t();
@@ -1089,6 +1097,7 @@ use rustc_span::RemapPathScopeComponents;
         fn encode_adt_def(
             tcx: TyCtxt<'tcx>,
             enc_ctx: &mut EncCtx<'tcx, 'a>,
+            instance_alignments: &InstanceAlignments<'tcx>,
             adt_def: &ty::AdtDef<'tcx>,
             mut adt_def_cpn: adt_def_cpn::Builder<'_>,
         ) {
@@ -1152,22 +1161,26 @@ use rustc_span::RemapPathScopeComponents;
                 }
             }
             if is_local && adt_def.is_struct() {
-                let instances = Self::instance_alignments(tcx, adt_def.did());
+                let instances: &[_] = instance_alignments
+                    .get(&adt_def.did())
+                    .map_or(&[], |instances| instances.as_slice());
                 let mut instances_cpn =
                     adt_def_cpn.reborrow().init_instance_alignments(instances.len());
-                for (i, (args, type_params, alignment)) in instances.into_iter().enumerate() {
+                for (i, (args, type_params, alignment)) in instances.iter().enumerate() {
                     let mut instance_cpn = instances_cpn.reborrow().get(i);
                     instance_cpn.fill_generic_args(args.iter(), |arg_cpn, arg| {
                         Self::encode_gen_arg(tcx, enc_ctx, arg, arg_cpn);
                     });
                     instance_cpn.fill_type_params(type_params.iter().map(|x| x.as_str()));
-                    instance_cpn.set_alignment(alignment);
+                    instance_cpn.set_alignment(*alignment);
                 }
             }
         }
 
-        /// Collects the instances of a local struct that occur in the signatures of local
-        /// functions, with the ABI alignment rustc computes for each. An instance is
+        /// Collects, in one pass over the signatures of local functions, the instances of
+        /// generic local structs that occur there, with the ABI alignment rustc computes
+        /// for each, indexed by the struct's definition. A nongeneric struct gets its
+        /// alignment from `knownAlignment` instead. An instance is
         /// skipped if its layout depends on the function's generic parameters, if it has
         /// lifetime or const arguments, or if its arguments mention projections, which may
         /// have no VeriFast typeid.
@@ -1184,12 +1197,9 @@ use rustc_span::RemapPathScopeComponents;
         /// a function pointer, a function item or a closure is skipped. For raw pointers,
         /// each variant with the mutability of some pointers changed must have the same
         /// alignment, or must not exist because the struct's bounds cannot hold for it.
-        fn instance_alignments(
-            tcx: TyCtxt<'tcx>,
-            adt_did: rustc_span::def_id::DefId,
-        ) -> Vec<(ty::GenericArgsRef<'tcx>, Vec<String>, u64)> {
+        fn instance_alignments(tcx: TyCtxt<'tcx>) -> InstanceAlignments<'tcx> {
             use rustc_middle::ty::TypeVisitableExt;
-            let mut instances: Vec<(ty::GenericArgsRef<'tcx>, Vec<String>, u64)> = Vec::new();
+            let mut index: InstanceAlignments<'tcx> = std::collections::HashMap::new();
             for fn_did in tcx.hir_body_owners() {
                 let fn_did = fn_did.to_def_id();
                 if !matches!(tcx.def_kind(fn_did), hir::def::DefKind::Fn | hir::def::DefKind::AssocFn) {
@@ -1201,11 +1211,15 @@ use rustc_span::RemapPathScopeComponents;
                     for arg in sig_ty.walk() {
                         let Some(ty) = arg.as_type() else { continue };
                         let ty::Adt(def, args) = ty.kind() else { continue };
-                        if def.did() != adt_did || ty.has_free_regions() || ty.has_escaping_bound_vars()
+                        if !def.did().is_local() || !def.is_struct() || args.is_empty()
+                            || ty.has_free_regions() || ty.has_escaping_bound_vars()
                             || ty.has_aliases()
                             || args.iter().any(|a| a.as_type().is_none())
-                            || instances.iter().any(|(a, _, _)| *a == *args)
                         {
+                            continue;
+                        }
+                        let instances = index.entry(def.did()).or_default();
+                        if instances.iter().any(|(a, _, _)| *a == *args) {
                             continue;
                         }
                         let Ok(layout) = tcx.layout_of(env.as_query_input(ty)) else { continue };
@@ -1227,7 +1241,7 @@ use rustc_span::RemapPathScopeComponents;
                     }
                 }
             }
-            instances
+            index
         }
 
         /// The typing environment of a function with only the `Sized` and `MetaSized`
