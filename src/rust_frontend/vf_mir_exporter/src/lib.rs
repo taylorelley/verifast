@@ -1197,11 +1197,13 @@ use rustc_span::RemapPathScopeComponents;
         /// therefore hold for every Rust type with the same VeriFast type:
         /// * `UnsafeCell<X>` and `ManuallyDrop<X>` have the type of `X`, and closures have
         ///   the type `()`. An instance whose arguments contain one of these is skipped.
-        ///   Both wrappers are `repr(transparent)`, so wrapping a type changes the layout
-        ///   only through trait impls. If some struct in the instance has a field type that
-        ///   goes through a trait, the fact also requires that no variant with a wrapper
-        ///   inserted can exist; see `wrapped_variants_may_exist`. A closure can capture
-        ///   anything, so `()` is never safe.
+        ///   If some struct in the instance has a field type that goes through a trait, the
+        ///   fact also requires that no variant with a wrapper inserted can exist; see
+        ///   `wrapped_variants_may_exist`. Otherwise the layout depends only on the layouts
+        ///   of the type arguments. Both wrappers are `repr(transparent)`, but
+        ///   `UnsafeCell` hides the niche of the wrapped type, which can change the layout
+        ///   of an enum that contains it; see `unsafe_cell_variants_agree`. A closure can
+        ///   capture anything, so `()` is never safe.
         /// * `*const X` and `*mut X`, and function pointers that differ only in their
         ///   parameters. An instance whose arguments contain a function pointer, a function
         ///   item or a trait object is skipped. For raw pointers, each variant with the
@@ -1237,7 +1239,11 @@ use rustc_span::RemapPathScopeComponents;
                         if !Self::pointer_variants_agree(tcx, env, ty, layout.align.abi.bytes()) {
                             continue;
                         }
-                        if Self::layout_depends_on_traits(tcx, ty) && Self::wrapped_variants_may_exist(tcx, ty) {
+                        if Self::layout_depends_on_traits(tcx, ty) {
+                            if Self::wrapped_variants_may_exist(tcx, ty) {
+                                continue;
+                            }
+                        } else if !Self::unsafe_cell_variants_agree(tcx, env, ty, layout.align.abi.bytes()) {
                             continue;
                         }
                         let mut type_params: Vec<String> = Vec::new();
@@ -1296,6 +1302,57 @@ use rustc_span::RemapPathScopeComponents;
                 }
             }
             false
+        }
+
+        /// Whether wrapping parts of the type arguments of `ty` in `UnsafeCell` leaves its
+        /// alignment `alignment`, for an instance whose layout does not depend on trait
+        /// impls. Its layout then depends only on the layouts of the arguments' parts.
+        /// `ManuallyDrop` does not change a layout, nor does a second `UnsafeCell` around
+        /// or inside one, and a part at or under a type parameter is covered by the
+        /// generic fact. So it suffices to wrap each set of positions in the arguments that
+        /// are not type parameters.
+        fn unsafe_cell_variants_agree(
+            tcx: TyCtxt<'tcx>,
+            env: ty::TypingEnv<'tcx>,
+            ty: ty::Ty<'tcx>,
+            alignment: u64,
+        ) -> bool {
+            use rustc_middle::ty::TypeFoldable;
+            let ty::Adt(def, args) = ty.kind() else { return false };
+            let Some(unsafe_cell) = tcx.lang_items().unsafe_cell_type() else { return false };
+            let unsafe_cell = tcx.adt_def(unsafe_cell);
+            // Wraps the positions in `mask`, numbered in the order in which the fold visits
+            // them, and returns the number of positions.
+            let wrap = |mask: u64| {
+                let mut index = 0u32;
+                let new_args = args.fold_with(&mut ty::BottomUpFolder {
+                    tcx,
+                    ty_op: |t: ty::Ty<'tcx>| {
+                        if let ty::Param(_) = t.kind() {
+                            return t;
+                        }
+                        let i = index;
+                        index += 1;
+                        if i < 64 && (mask >> i) & 1 == 1 {
+                            ty::Ty::new_adt(tcx, unsafe_cell, tcx.mk_args(&[t.into()]))
+                        } else {
+                            t
+                        }
+                    },
+                    lt_op: |r| r,
+                    ct_op: |c| c,
+                });
+                (ty::Ty::new_adt(tcx, *def, new_args), index)
+            };
+            let (_, positions) = wrap(0);
+            if positions > 6 {
+                return false;
+            }
+            (1u64..(1 << positions)).all(|mask| {
+                let (variant, _) = wrap(mask);
+                matches!(tcx.layout_of(env.as_query_input(variant)),
+                    Ok(layout) if layout.align.abi.bytes() == alignment)
+            })
         }
 
         /// Whether a Rust type that VeriFast cannot tell apart from the instance `ty` may
