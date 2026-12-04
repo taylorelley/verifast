@@ -123,6 +123,49 @@ unsafe fn bool_byte_ops(p: *mut u8, b: u8) -> u8
     unsafe { intrinsics::atomic_xor::<u8, u8, { AO::SeqCst }>(p, b) }
 }
 
+// The generic and, or and xor contracts also accept the Boolean byte slot, so a
+// helper that is generic in the operand type can keep that invariant.
+unsafe fn bitwise<T: Copy, U: Copy>(p: *mut T, d: U) -> T
+//@ req [?f]std::intrinsics::atomic_points_to(p, 1, ?valid) &*& std::intrinsics::atomic_bitwise_allowed(valid, d) == true;
+//@ ens [f]std::intrinsics::atomic_points_to(p, 1, valid) &*& valid(result) == true;
+{
+    unsafe { intrinsics::atomic_and::<T, U, { AO::Relaxed }>(p, d) };
+    unsafe { intrinsics::atomic_or::<T, U, { AO::AcqRel }>(p, d) };
+    unsafe { intrinsics::atomic_xor::<T, U, { AO::SeqCst }>(p, d) }
+}
+
+unsafe fn bool_byte_via_generic(p: *mut u8, b: u8) -> u8
+//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& b == 0 || b == 1;
+//@ ens [f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte) &*& result == 0 || result == 1;
+{
+    //@ std::intrinsics::atomic_bool_byte_at_u8();
+    unsafe { bitwise(p, b) }
+}
+
+unsafe fn i32_via_generic(p: *mut i32, d: i32) -> i32
+//@ req [?f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
+//@ ens [f]std::intrinsics::atomic_points_to(p, 1, (std::intrinsics::atomic_value_allowed)(true));
+{
+    unsafe { bitwise(p, d) }
+}
+
+// The Boolean alternative needs a 0 or 1 operand...
+unsafe fn bool_byte_via_generic_bad_operand(p: *mut u8)
+//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte);
+//@ ens true;
+{
+    //@ std::intrinsics::atomic_bool_byte_at_u8();
+    unsafe { bitwise(p, 2u8) }; //~should_fail
+}
+
+// ...and byte operands: atomic_bool_byte_at is unspecified at other types.
+unsafe fn bool_invariant_at_u16(p: *mut u16)
+//@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte_at::<u16>());
+//@ ens true;
+{
+    unsafe { bitwise(p, 0u16) }; //~should_fail
+}
+
 // Wider types and NAND use the general contract, which needs an unrestricted slot.
 unsafe fn nand_bool_byte(p: *mut u8)
 //@ req [?f]std::intrinsics::atomic_points_to(p, 1, std::intrinsics::atomic_bool_byte);

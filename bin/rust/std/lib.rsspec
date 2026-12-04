@@ -499,9 +499,29 @@ mod intrinsics {
 
     //@ fix atomic_bool_byte(value: u8) -> bool { value == 0 || value == 1 }
 
+    /*@
+
+    // atomic_bool_byte at a generic operand type. It is specified only at u8,
+    // which lets a generic caller, such as a helper that is generic in the
+    // operand type, keep the Boolean invariant of a byte slot.
+    fix atomic_bool_byte_at<T>() -> fix(T, bool);
+
+    lem atomic_bool_byte_at_u8();
+        req true;
+        ens atomic_bool_byte_at::<u8>() == atomic_bool_byte;
+
+    // And, or and xor are closed over every slot type, and over bytes holding 0 or 1.
+    fix atomic_bitwise_allowed<T, U>(valid: fix(T, bool), delta: U) -> bool {
+        valid == (atomic_value_allowed)(true) ||
+        typeid(T) == typeid(u8) && typeid(U) == typeid(u8) &&
+        valid == atomic_bool_byte_at::<T>() && (atomic_bool_byte_at::<U>())(delta)
+    }
+
+    @*/
+
     unsafe fn atomic_and_safety<T, U>(dst: *mut T, delta: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
-    //@ ens [f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
+    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& atomic_bitwise_allowed(valid, delta) == true;
+    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_and_byte_safety(dst: *mut u8, delta: u8) -> u8;
@@ -515,8 +535,8 @@ mod intrinsics {
     //@ on_unwind_ens false;
 
     unsafe fn atomic_or_safety<T, U>(dst: *mut T, delta: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
-    //@ ens [f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
+    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& atomic_bitwise_allowed(valid, delta) == true;
+    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_or_byte_safety(dst: *mut u8, delta: u8) -> u8;
@@ -525,8 +545,8 @@ mod intrinsics {
     //@ on_unwind_ens false;
 
     unsafe fn atomic_xor_safety<T, U>(dst: *mut T, delta: U) -> T;
-    //@ req [?f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
-    //@ ens [f]atomic_points_to(dst, 1, (atomic_value_allowed)(true));
+    //@ req [?f]atomic_points_to(dst, 1, ?valid) &*& atomic_bitwise_allowed(valid, delta) == true;
+    //@ ens [f]atomic_points_to(dst, 1, valid) &*& valid(result) == true;
     //@ on_unwind_ens false;
 
     unsafe fn atomic_xor_byte_safety(dst: *mut u8, delta: u8) -> u8;
